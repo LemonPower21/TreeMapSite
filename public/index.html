@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Mappa Alberi Segnalati</title>
+  
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+  
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body, html { height: 100%; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+    
+    /* Mappa a schermo intero */
+    #map { height: 100%; width: 100%; z-index: 1; }
+
+    /* Barra superiore */
+    .header {
+      position: absolute; top: 12px; left: 54px; right: 12px; z-index: 1000;
+      background: rgba(255, 255, 255, 0.95); padding: 10px 16px;
+      border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    }
+    .header h1 { font-size: 1rem; color: #1b4332; }
+    .header p { font-size: 0.78rem; color: #52796f; }
+
+    /* Pulsanti flottanti in basso */
+    .controls {
+      position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%);
+      z-index: 1000; display: flex; gap: 10px; width: 92%; max-width: 420px;
+    }
+    .btn {
+      flex: 1; padding: 14px 16px; border: none; border-radius: 12px;
+      font-size: 0.95rem; font-weight: 600; cursor: pointer;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.2); transition: transform 0.1s;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-gps { background: #ffffff; color: #1b4332; }
+    .btn-add { background: #2d6a4f; color: #ffffff; }
+
+    /* Modale / Pannello segnalazione */
+    .modal-backdrop {
+      display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.45);
+      z-index: 2000; align-items: flex-end; justify-content: center;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: #fff; width: 100%; max-width: 480px;
+      border-radius: 20px 20px 0 0; padding: 24px;
+      box-shadow: 0 -4px 20px rgba(0,0,0,0.2);
+      animation: slideUp 0.25s ease-out;
+    }
+    @media (min-width: 600px) {
+      .modal-backdrop { align-items: center; }
+      .modal { border-radius: 16px; }
+    }
+    @keyframes slideUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
+
+    .modal h2 { font-size: 1.2rem; color: #1b4332; margin-bottom: 6px; }
+    .coords-badge {
+      display: inline-block; background: #e9f5db; color: #2d6a4f;
+      font-size: 0.8rem; padding: 4px 10px; border-radius: 20px; margin-bottom: 14px;
+    }
+    .form-group { margin-bottom: 14px; }
+    .form-group label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 4px; color: #333; }
+    .form-group input, .form-group textarea {
+      width: 100%; padding: 10px 12px; border: 1px solid #ccc; border-radius: 8px;
+      font-size: 1rem; font-family: inherit;
+    }
+    .modal-actions { display: flex; gap: 10px; margin-top: 18px; }
+    .btn-cancel { background: #e9ecef; color: #333; }
+    .btn-submit { background: #2d6a4f; color: #fff; }
+    .btn-submit:disabled { background: #95d5b2; cursor: not-allowed; }
+  </style>
+</head>
+<body>
+
+  <div class="header">
+    <div>
+      <h1>Mappa degli Alberi</h1>
+      <p>Tocca la mappa o usa il GPS per segnalare</p>
+    </div>
+    <span id="counter" style="font-size: 0.85rem; font-weight: 700; color: #2d6a4f;">0 alberi</span>
+  </div>
+
+  <div id="map"></div>
+
+  <div class="controls">
+    <button class="btn btn-gps" id="btnGps">📍 La mia posizione</button>
+    <button class="btn btn-add" id="btnOpenModal">+ Segnala qui</button>
+  </div>
+
+  <!-- Form Modale -->
+  <div class="modal-backdrop" id="modalBackdrop">
+    <div class="modal">
+      <h2>Nuova segnalazione albero</h2>
+      <div class="coords-badge" id="coordsDisplay">Lat: --, Lng: --</div>
+      
+      <form id="treeForm">
+        <div class="form-group">
+          <label for="specie">Specie o tipo di albero (opzionale)</label>
+          <input type="text" id="specie" placeholder="Es. Quercia, Tiglio, Pino marittimo..." maxlength="80" />
+        </div>
+        <div class="form-group">
+          <label for="note">Note sullo stato o posizione</label>
+          <textarea id="note" rows="3" placeholder="Es. Albero secolare vicino alla panchina, necessita potatura..." maxlength="300"></textarea>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-cancel" id="btnCancel">Annulla</button>
+          <button type="submit" class="btn btn-submit" id="btnSubmit">Salva Albero</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Leaflet JS -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+  <script>
+    // 1. Inizializza la mappa centrata sull'Italia
+    const map = L.map('map').setView([41.9028, 12.4964], 6);
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap'
+    }).addTo(map);
+
+    // Icona personalizzata verde per gli alberi salvati
+    const treeIcon = L.divIcon({
+      html: '<div style="font-size: 24px; line-height: 1; filter: drop-shadow(0 2px 3px rgba(0,0,0,0.4));">🌳</div>',
+      className: '',
+      iconSize: [28, 28],
+      iconAnchor: [14, 24],
+      popupAnchor: [0, -24]
+    });
+
+    // Icona segnaposto temporaneo per la selezione
+    let selectedCoords = null;
+    let draftMarker = null;
+    const treesLayer = L.layerGroup().addTo(map);
+
+    function setDraftLocation(lat, lng, zoomIn = false) {
+      selectedCoords = { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
+      if (draftMarker) {
+        draftMarker.setLatLng([selectedCoords.lat, selectedCoords.lng]);
+      } else {
+        draftMarker = L.marker([selectedCoords.lat, selectedCoords.lng], { draggable: true }).addTo(map);
+        draftMarker.on('dragend', (e) => {
+          const pos = e.target.getLatLng();
+          setDraftLocation(pos.lat, pos.lng);
+        });
+      }
+      if (zoomIn) map.setView([selectedCoords.lat, selectedCoords.lng], 17);
+      document.getElementById('coordsDisplay').textContent = `Lat: ${selectedCoords.lat}, Lng: ${selectedCoords.lng}`;
+    }
+
+    // 2. Click / Tap sulla mappa per posizionare il segnaposto
+    map.on('click', (e) => {
+      setDraftLocation(e.latlng.lat, e.latlng.lng);
+    });
+
+    // 3. Geolocalizzazione GPS (ideale su smartphone)
+    document.getElementById('btnGps').addEventListener('click', () => {
+      if (!navigator.geolocation) {
+        alert("Il tuo browser non supporta la geolocalizzazione.");
+        return;
+      }
+      const btn = document.getElementById('btnGps');
+      btn.textContent = "⏳ Rilevamento...";
+      
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          btn.textContent = "📍 La mia posizione";
+          setDraftLocation(pos.coords.latitude, pos.coords.longitude, true);
+        },
+        (err) => {
+          btn.textContent = "📍 La mia posizione";
+          alert("Impossibile ottenere la posizione GPS. Verifica i permessi del browser.");
+        },
+        { enableHighAccuracy: true, timeout: 10000 }
+      );
+    });
+
+    // 4. Gestione apertura/chiusura Modale
+    const modalBackdrop = document.getElementById('modalBackdrop');
+    document.getElementById('btnOpenModal').addEventListener('click', () => {
+      if (!selectedCoords) {
+        // Se l'utente non ha toccato la mappa, usa il centro attuale della vista
+        const center = map.getCenter();
+        setDraftLocation(center.lat, center.lng);
+      }
+      modalBackdrop.classList.add('open');
+    });
+
+    document.getElementById('btnCancel').addEventListener('click', () => {
+      modalBackdrop.classList.remove('open');
+    });
+
+    // 5. Caricamento alberi dal backend Cloudflare D1
+    async function loadTrees() {
+      try {
+        const res = await fetch('/api/alberi');
+        if (!res.ok) throw new Error("Errore caricamento");
+        const alberi = await res.json();
+        
+        treesLayer.clearLayers();
+        document.getElementById('counter').textContent = `${alberi.length} alberi`;
+
+        alberi.forEach(albero => {
+          const marker = L.marker([albero.lat, albero.lng], { icon: treeIcon });
+          const popupHtml = `
+            <div style="min-width: 150px;">
+              <strong style="color:#1b4332; font-size:0.95rem;">🌳 ${escapeHtml(albero.specie || 'Albero segnalato')}</strong>
+              ${albero.note ? `<p style="margin:6px 0 0; font-size:0.85rem; color:#444;">${escapeHtml(albero.note)}</p>` : ''}
+            </div>
+          `;
+          marker.bindPopup(popupHtml);
+          treesLayer.addLayer(marker);
+        });
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    // 6. Invio nuovo albero al backend
+    document.getElementById('treeForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!selectedCoords) return;
+
+      const submitBtn = document.getElementById('btnSubmit');
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Salvataggio...";
+
+      const payload = {
+        lat: selectedCoords.lat,
+        lng: selectedCoords.lng,
+        specie: document.getElementById('specie').value.trim(),
+        note: document.getElementById('note').value.trim()
+      };
+
+      try {
+        const res = await fetch('/api/alberi', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+
+        if (!res.ok) throw new Error("Errore salvataggio");
+
+        // Pulizia form e rimozione segnaposto bozza
+        document.getElementById('treeForm').reset();
+        modalBackdrop.classList.remove('open');
+        if (draftMarker) {
+          map.removeLayer(draftMarker);
+          draftMarker = null;
+        }
+        selectedCoords = null;
+
+        // Ricarica i pin aggiornati
+        await loadTrees();
+      } catch (err) {
+        alert("Errore durante il salvataggio. Riprova.");
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Salva Albero";
+      }
+    });
+
+    // Protezione XSS per i testi mostrati nei popup
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, m => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[m]));
+    }
+
+    // Avvio iniziale
+    loadTrees();
+  </script>
+</body>
+</html>
